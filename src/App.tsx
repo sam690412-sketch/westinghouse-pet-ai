@@ -1,4 +1,5 @@
-import { IS_LIVE_STORE } from "@/config/storeConfig";
+import type { Market } from "@/config/market";
+import "./boutique.css";
 import { I18nProvider, useI18n } from "@/i18n";
 import { Routes, Route, useLocation } from "react-router";
 import { Header } from "@/components/organism/Header";
@@ -13,10 +14,9 @@ import { DegradedBanner } from "@/components/DegradedBanner";
 import { LinkInterceptor } from "@/components/LinkInterceptor";
 import { AiChatWidget } from "@/components/AiChatWidget";
 import { features, logDiagnostics } from "@/lib/env";
-import { useState, useEffect, lazy, Suspense } from "react";
+import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import Home from "./pages/Home";
 const ProductDetail = lazy(() => import("./pages/ProductDetail"));
-const Checkout = lazy(() => import("./pages/Checkout"));
 const OrderSuccess = lazy(() => import("./pages/OrderSuccess"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const PlaceholderPage = lazy(() => import("./pages/PlaceholderPage"));
@@ -44,29 +44,37 @@ const AdminUsers = lazy(() => import("./pages/admin/AdminUsers"));
 
 export default function App() {
   return (
-    <I18nProvider><ProductPricingProvider><CartProvider>
-      <AppInner />
-    </CartProvider></ProductPricingProvider></I18nProvider>
+    <I18nProvider><MarketStore /></I18nProvider>
   );
 }
 
+function MarketStore(){
+ const {market}=useI18n();
+ const monitored=useRef(false);
+ useEffect(()=>{if(!monitored.current){monitored.current=true;logDiagnostics();initErrorMonitoring();}},[]);
+ return <ProductPricingProvider><CartProvider key={market} market={market}><AppInner /></CartProvider></ProductPricingProvider>;
+}
+function RegionalCheckout({target,onCart}:{target?:Market;onCart:()=>void}){
+ const {market,locale,t,marketConfig}=useI18n();
+ const mismatch=target!==undefined&&target!==market;
+ // V4 R1 intentionally keeps both payment routes disabled. Existing Taiwan checkout implementation is retained.
+ return <section className="container-section py-20 text-center"><p className="boutique-eyebrow">{marketConfig.brand} · {marketConfig.currency}</p><h1 className="mt-3 text-3xl">{t('checkout')}</h1><p className="mx-auto my-6 max-w-lg">{mismatch?(locale==='th'?'กรุณาเลือกภูมิภาคให้ตรงกับร้านค้า':locale==='en'?'Select the matching market before checkout.':'請先切換至對應的市場再結帳。'):t('checkoutBlocked')}</p><button className="border bg-primary px-5 py-3 text-white" onClick={onCart}>{t('cart')}</button></section>;
+}
 function AppInner() {
   const [cartOpen, setCartOpen] = useState(false);
   const { pathname } = useLocation();
   const isAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
-  const { t } = useI18n();
+  const { t,market } = useI18n();
   useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
 
   useEffect(() => {
     const openCart = () => setCartOpen(true);
     window.addEventListener("wpet:open-cart", openCart);
-    logDiagnostics();
-    initErrorMonitoring();
     return () => window.removeEventListener("wpet:open-cart", openCart);
   }, []);
 
   return (
-    <>
+    <div className={isAdmin?undefined:"boutique-store"} data-store-market={isAdmin?undefined:market}>
       {!isAdmin && <Safe name="Header">
         <Header onCartClick={() => setCartOpen(true)} />
       </Safe>}
@@ -111,8 +119,10 @@ function AppInner() {
           <Route path="/contact" element={<Safe name="Contact"><ContactPage /></Safe>} />
 
           {/* ===== CHECKOUT / ORDER ===== */}
-          <Route path="/checkout" element={IS_LIVE_STORE ? <Safe name="Checkout"><Checkout /></Safe> : <section className="mx-auto max-w-xl p-12 text-center"><h1>{t("reservation")}</h1><p className="my-4">{t("checkoutBlocked")}</p><button className="rounded bg-primary p-3 text-white" onClick={() => setCartOpen(true)}>{t("cart")}</button></section>} />
-          <Route path="/order-success" element={<Safe name="OrderSuccess"><OrderSuccess /></Safe>} />
+          <Route path="/checkout" element={<RegionalCheckout onCart={()=>setCartOpen(true)} />} />
+          <Route path="/checkout/tw" element={<RegionalCheckout target="TW" onCart={()=>setCartOpen(true)} />} />
+          <Route path="/checkout/th" element={<RegionalCheckout target="TH" onCart={()=>setCartOpen(true)} />} />
+          <Route path="/order-success" element={market==='TW'?<Safe name="OrderSuccess"><OrderSuccess /></Safe>:<RegionalCheckout target="TW" onCart={()=>setCartOpen(true)} />} />
 
           {/* ===== ADMIN ===== */}
 
@@ -141,6 +151,6 @@ function AppInner() {
 
       <ErrorOverlay />
       {features.dev && <HealthCheck compact />}
-    </>
+    </div>
   );
 }

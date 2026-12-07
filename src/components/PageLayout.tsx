@@ -11,16 +11,18 @@ export function PageLayout({
   title,
   subtitle,
   breadcrumbs,
+  collectionIntro,
 }: {
   children: React.ReactNode;
   title: string;
   subtitle?: string;
   breadcrumbs?: BreadcrumbItem[];
+  collectionIntro?: React.ReactNode;
 }) {
   return (
     <main className="min-h-[70vh]">
       {/* Header */}
-      <div className="border-b border-border bg-gradient-to-b from-primary/5 to-transparent">
+      <div className={`boutique-page-heading border-b border-border${collectionIntro ? " boutique-collection-heading" : ""}`}>
         <div className="mx-auto max-w-container-lg px-4 py-8 sm:px-6 lg:px-8">
           {/* Breadcrumbs */}
           {breadcrumbs && breadcrumbs.length > 0 && (
@@ -40,13 +42,15 @@ export function PageLayout({
               ))}
             </nav>
           )}
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{title}</h1>
-          {subtitle && <p className="mt-2 text-muted-foreground max-w-2xl">{subtitle}</p>}
+          {collectionIntro ?? <>
+            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{title}</h1>
+            {subtitle && <p className="mt-2 text-muted-foreground max-w-2xl">{subtitle}</p>}
+          </>}
         </div>
       </div>
 
       {/* Content */}
-      <div className="mx-auto max-w-container-lg px-4 py-8 sm:px-6 lg:px-8">
+      <div className={`mx-auto max-w-container-lg px-4 sm:px-6 lg:px-8 ${collectionIntro ? "py-5" : "py-8"}`}>
         {children}
       </div>
     </main>

@@ -49,18 +49,18 @@ const PRESET_QUESTIONS_ZH = [
 
 const STORAGE_KEY = "wpet_ai_chat";
 
-function loadHistory(): ChatMessage[] {
+function loadHistory(key:string): ChatMessage[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
   } catch { return []; }
 }
 
-function saveHistory(msgs: ChatMessage[]) {
+function saveHistory(key:string,msgs: ChatMessage[]) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(msgs.slice(-50)));
+    localStorage.setItem(key, JSON.stringify(msgs.slice(-50)));
   } catch { /* storage full */ }
 }
 
@@ -69,10 +69,11 @@ function saveHistory(msgs: ChatMessage[]) {
 /* ================================================================ */
 
 export function AiChatWidget() {
-  const {locale,t}=useI18n();
+  const {locale,t,market}=useI18n();
+  const historyKey=market==='TW'?STORAGE_KEY:STORAGE_KEY+'_TH';
   const presets=locale==='zh-TW'?PRESET_QUESTIONS_ZH:locale==='en'?['Which fountain fits my pet?','Does M81 support wet food?','Compare D11-BA and D61','Filter compatibility','Warranty information','How to reserve']:['น้ำพุรุ่นใดเหมาะกับสัตว์เลี้ยง','M81 รองรับอาหารเปียกหรือไม่','เปรียบเทียบ D11-BA กับ D61','ไส้กรองที่รองรับ','ข้อมูลการรับประกัน','วิธีจองล่วงหน้า'];
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>(loadHistory);
+  const [messages, setMessages] = useState<ChatMessage[]>(()=>loadHistory(historyKey));
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [context, setContext] = useState<ChatContext>({});
@@ -94,10 +95,15 @@ export function AiChatWidget() {
   }, [isOpen]);
 
   // Save history
-  useEffect(() => { saveHistory(messages); }, [messages]);
+  useEffect(() => { saveHistory(historyKey,messages); }, [messages,historyKey]);
 
   const sendMessage = useCallback(async (text: string) => {
     if (!text.trim() || isLoading) return;
+    if(market==='TH'){
+      setInput('');
+      setMessages(prev=>[...prev,{id:crypto.randomUUID(),role:'assistant',text:tr(locale,'泰國智能客服尚未開放，請先參閱商品規格及常見問題。','Thailand AI support is not open yet. Please see product specifications and the FAQ.','บริการผู้ช่วย AI สำหรับประเทศไทยยังไม่เปิด โปรดดูข้อมูลสินค้าและคำถามที่พบบ่อย'),actions:[{label:t('faq'),url:'/faq',type:'internal'}],timestamp:Date.now()}]);
+      return;
+    }
 
     const userMsg: ChatMessage = {
       id: crypto.randomUUID(),
@@ -155,7 +161,7 @@ export function AiChatWidget() {
     } finally {
       setIsLoading(false);
     }
-  }, [isLoading, context, locale, t]);
+  }, [isLoading, context, locale, t,market]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -169,7 +175,7 @@ export function AiChatWidget() {
   const clearHistory = () => {
     setMessages([]);
     setContext({});
-    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(historyKey);
   };
 
   const handleActionClick = (action: { url: string; type: string }) => {
@@ -189,7 +195,7 @@ export function AiChatWidget() {
         <button
           onClick={() => setIsOpen(true)}
           className={cn(
-            "fixed bottom-5 right-5 z-50 flex h-14 w-14 items-center justify-center",
+            "boutique-ai-launcher fixed bottom-5 right-5 z-50 flex h-14 w-14 items-center justify-center",
             "rounded-full bg-primary text-white shadow-lg",
             "transition-all duration-300 hover:scale-110 hover:shadow-xl",
             "focus:outline-none focus:ring-2 focus:ring-primary/40"

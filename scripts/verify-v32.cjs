@@ -54,7 +54,48 @@ assert.equal(rv(true,'true').previewAlbum().length,0);
 console.log('PASS 12 preview reviews, 4.83 average, 83% five-star, five product filters, 6 linked photos + 7 model photos, live/disabled gate');
 const home=read('src/pages/Home.tsx'), detail=read('src/pages/ProductDetail.tsx'), app=read('src/App.tsx');
 assert.ok(home.includes('<AuthenticReviewsSection />')); assert.ok(detail.includes('<AuthenticReviewsSection productSlug={product.slug} />')); assert.ok(detail.includes('copy.specs.map')); assert.ok(!detail.includes('aggregateRating:'));
-assert.ok(app.includes('path="/checkout" element={IS_LIVE_STORE ?'));
+// V4.0: verify the actual three regional preview routes instead of the obsolete V3.2 single-route string.
+const routeTree = ts.createSourceFile('App.tsx', app, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const checkoutTargets = new Map([['/checkout', undefined], ['/checkout/tw', 'TW'], ['/checkout/th', 'TH']]);
+const checkoutSeen = new Set();
+function attribute(node, name) {
+  return node.attributes.properties.find(a => ts.isJsxAttribute(a) && a.name.getText(routeTree) === name);
+}
+function literalAttribute(node, name) {
+  const a = attribute(node, name);
+  if (!a) return undefined;
+  assert.ok(a.initializer && ts.isStringLiteral(a.initializer), `Expected literal ${name}`);
+  return a.initializer.text;
+}
+function inspectCheckout(node) {
+  if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
+    const tag = node.tagName.getText(routeTree);
+    assert.notEqual(tag, 'Checkout', 'Live Checkout must not be mounted during V4 preview');
+    if (tag === 'Route') {
+      const pathAttr = attribute(node, 'path');
+      if (pathAttr?.initializer && ts.isStringLiteral(pathAttr.initializer)) {
+        const routePath = pathAttr.initializer.text;
+        if (routePath === '/checkout' || routePath.startsWith('/checkout/')) {
+          assert.ok(checkoutTargets.has(routePath), `Unexpected checkout route: ${routePath}`);
+          assert.ok(!checkoutSeen.has(routePath), `Duplicate checkout route: ${routePath}`);
+          checkoutSeen.add(routePath);
+          const element = attribute(node, 'element')?.initializer;
+          assert.ok(element && ts.isJsxExpression(element) && element.expression && ts.isJsxSelfClosingElement(element.expression), `Missing preview element: ${routePath}`);
+          assert.equal(element.expression.tagName.getText(routeTree), 'RegionalCheckout', `Checkout not blocked by regional preview: ${routePath}`);
+          assert.equal(literalAttribute(element.expression, 'target'), checkoutTargets.get(routePath), `Wrong market target: ${routePath}`);
+        }
+      }
+    }
+  }
+  ts.forEachChild(node, inspectCheckout);
+}
+inspectCheckout(routeTree);
+assert.equal(checkoutSeen.size, checkoutTargets.size, 'All three preview checkout routes must exist');
+const preview = routeTree.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'RegionalCheckout');
+assert.ok(preview?.body, 'Missing regional checkout preview component');
+assert.ok(preview.body.getText(routeTree).includes("t('checkoutBlocked')"), 'Missing checkout blocked notice');
+// Real write-gate and cross-market reservation safety are independently tested by verify-v4-market.cjs.
+console.log('PASS legacy, TW and TH routes use the blocked regional preview; no live Checkout mount');
 const detailDirs={m81:5,m12:6,m31:5,d61:5,'d11-ba':6}; let count=0;
 for(const [dir,n] of Object.entries(detailDirs)) for(let i=1;i<=n;i++){assert.ok(fs.existsSync(pathOf(`/images/products/detail/${dir}/${String(i).padStart(2,'0')}.webp`)));count++;}
 console.log(`PASS entry wiring, reservation route guard, ${count} detail images`);

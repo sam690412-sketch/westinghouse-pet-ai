@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } 
 import { useCart } from '@/hooks/useCart';
 import { useProductPricing } from '@/context/ProductPricingContext';
 import { useI18n } from '@/i18n';
+import { galleryFor } from '@/data/productGallery';
 import { productBySku } from '@/i18n/products';
 import { storefront, tr } from '@/i18n/storefront';
 import type { Locale } from '@/i18n/types';
@@ -38,7 +39,7 @@ function InstallAppButton() {
   if(installed)return null;
   const label=tr(locale,'安裝 App','Install app','ติดตั้งแอป');
   return <Dialog open={instructionsOpen} onOpenChange={setInstructionsOpen}>
-    <DialogTrigger asChild><Button type="button" variant="outline" size="sm" className="h-9 gap-1.5 whitespace-nowrap text-xs" onClick={e=>void install(e)}><Smartphone size={15}/>{label}</Button></DialogTrigger>
+    <DialogTrigger asChild><Button type="button" variant="outline" size="sm" className="boutique-install h-9 gap-1.5 whitespace-nowrap text-xs" aria-label={label} title={label} onClick={e=>void install(e)}><Smartphone size={16}/><span className="hidden sm:inline">{label}</span></Button></DialogTrigger>
     <DialogContent className="z-[80] max-w-[calc(100vw-2rem)] sm:max-w-lg">
       <DialogTitle>{label}</DialogTitle>
       <DialogDescription>{tr(locale,'將西屋寵物加入主畫面，下次可直接開啟。','Add Westinghouse Pet to your home screen for quick access.','เพิ่ม Westinghouse Pet ลงในหน้าจอหลักเพื่อเปิดใช้งานได้รวดเร็ว')}</DialogDescription>
@@ -48,7 +49,7 @@ function InstallAppButton() {
 }
 
 export function Header({logoText='Westinghouse Pet',wishlistCount=0,isAuthenticated=false,userName,onSearch,onCartClick,onWishlistClick,onLoginClick,onAccountClick,onMobileMenuToggle,className,...props}: HeaderProps) {
-  const {locale,setLocale,t}=useI18n();
+  const {locale,setLocale,t,market,marketConfig}=useI18n();
   const {cartCount}=useCart();
   const {products}=useProductPricing();
   const navigate=useNavigate();
@@ -65,16 +66,17 @@ export function Header({logoText='Westinghouse Pet',wishlistCount=0,isAuthentica
   const topLinks=[{label:t('guides'),href:'/solutions'},{label:t('brand'),href:'/brand'},{label:t('reviews'),href:'/reviews'},{label:t('faq'),href:'/faq'},{label:t('contact'),href:'/contact'}];
   const categories=[{label:t('feeders'),href:'/products/feeders',kind:'feeder'},{label:t('fountains'),href:'/products/water-dispensers',kind:'water'}];
   const submit=(e:React.FormEvent)=>{e.preventDefault();const q=search.trim();if(!q)return; if(onSearch)onSearch(q);else navigate('/products?q='+encodeURIComponent(q));close();};
-  const productLinks=(mobile:boolean)=><><Link to="/products" onClick={close} className="block rounded-lg px-3 py-2.5 font-semibold hover:bg-muted">{t('products')}</Link>{categories.map(cat=><div key={cat.href} className="rounded-xl bg-neutral-50 p-2"><Link to={cat.href} onClick={close} className="block rounded-lg px-3 py-2 text-sm font-semibold hover:bg-white">{cat.label}</Link>{products.filter(p=>p.category===cat.kind).map(p=><Link key={p.slug} to={`/products/${p.slug}`} onClick={close} className="block rounded px-3 py-2 text-sm text-muted-foreground hover:bg-white hover:text-primary">{productBySku(p.slug,locale)?.name??p.name}</Link>)}</div>)}<Link to="/products/accessories" onClick={close} className={cn('block rounded-lg px-3 py-2.5 text-sm hover:bg-muted',!mobile&&'col-span-full')}>{tr(locale,'耗材配件','Accessories','อุปกรณ์เสริม')}</Link></>;
-  return <header ref={navRef} className={cn('sticky top-0 z-[60] border-b border-border bg-white/95 shadow-sm backdrop-blur-md',className)} {...props}>
+  const productLinks=(mobile:boolean)=><><Link to="/products" onClick={close} className="block rounded-lg px-3 py-2.5 font-semibold hover:bg-muted">{t('products')}</Link>{categories.map(cat=><div key={cat.href} className="rounded-xl bg-neutral-50 p-2"><Link to={cat.href} onClick={close} className="block rounded-lg px-3 py-2 text-sm font-semibold hover:bg-white">{!mobile&&(()=>{const p=products.find(p=>p.category===cat.kind);return p?<img src={galleryFor(p.slug,p.name)[1]?.url??p.image} alt="" className="mb-3 aspect-[16/9] w-full object-contain" loading="lazy"/>:null;})()}{cat.label}</Link>{products.filter(p=>p.category===cat.kind).map(p=><Link key={p.slug} to={`/products/${p.slug}`} onClick={close} className="block rounded px-3 py-2 text-sm text-muted-foreground hover:bg-white hover:text-primary">{productBySku(p.slug,locale)?.name??p.name}</Link>)}</div>)}<Link to="/products/accessories" onClick={close} className={cn('block rounded-lg px-3 py-2.5 text-sm hover:bg-muted',!mobile&&'col-span-full')}>{tr(locale,'耗材配件','Accessories','อุปกรณ์เสริม')}</Link></>;
+  return <header ref={navRef} className={cn('boutique-header sticky top-0 z-[60] border-b border-border bg-white',className)} {...props}>
+    <div className="boutique-announcement">{marketConfig.brand.toUpperCase()} · {marketConfig.currency} · {storefront.launch[locale]}</div>
     <div className="mx-auto max-w-container-lg px-3 sm:px-6 lg:px-8">
       <div className="flex min-h-[64px] items-center justify-between gap-2 py-2">
-        <Link to="/" onClick={close} aria-label="Westinghouse Pet" className="min-w-0 flex-1 text-left leading-none text-[#10253c]">
-          <span className="block text-[clamp(14px,4.5vw,18px)] font-bold tracking-[-.045em] sm:text-2xl">{logoText.replace(/ Pet$/,'')}</span>
-          <span className="mt-1 block text-[10px] font-semibold tracking-[.18em] text-muted-foreground sm:text-xs">PET TAIWAN{locale==='zh-TW'?' · 西屋寵物家電':''}</span>
+        <Link to="/" onClick={close} aria-label="Westinghouse Pet" className="boutique-brand min-w-0 flex-1 text-left leading-none text-[#10253c]">
+          <span className="boutique-wordmark block font-bold tracking-[-.045em]">{logoText.replace(/ Pet$/,'')}</span>
+          <span className="boutique-brand-region mt-1 block text-[10px] font-semibold tracking-[.13em] text-muted-foreground sm:text-xs">PET {market==='TW'?'TAIWAN':'THAILAND'}{locale==='zh-TW'&&<span className="boutique-brand-zh"> · 西屋寵物家電</span>}</span>
         </Link>
-        <div className="flex min-w-0 items-center justify-end gap-1 sm:gap-2">
-          <select aria-label="Language" value={locale} onChange={e=>setLocale(e.target.value as Locale)} className="h-9 max-w-[86px] rounded-md border border-border bg-white px-1 text-xs sm:max-w-none sm:px-2"><option value="zh-TW">繁中</option><option value="en">EN</option><option value="th">ไทย</option></select>
+        <div className="boutique-header-tools flex min-w-0 items-center justify-end gap-1 sm:gap-2"><InstallAppButton/>
+          <select aria-label="Language" title={marketConfig.brand+' · '+marketConfig.currency} value={locale} onChange={e=>setLocale(e.target.value as Locale)} className="h-9 max-w-[86px] rounded-md border border-border bg-white px-1 text-xs sm:max-w-none sm:px-2"><option value="zh-TW">繁中 · TW</option><option value="en">EN · {market}</option><option value="th">ไทย · TH</option></select>
 
           <Button type="button" variant="ghost" size="icon" className="hidden h-9 w-9 shrink-0 md:flex" aria-label={tr(locale,'搜尋商品','Search products','ค้นหาสินค้า')} aria-expanded={searchOpen} onClick={()=>setSearchOpen(v=>!v)}><Search size={19}/></Button>
           {onWishlistClick&&<Button type="button" variant="ghost" size="icon" className="relative hidden md:flex" onClick={onWishlistClick} aria-label={tr(locale,'收藏清單','Wishlist','รายการโปรด')}><Heart size={18}/>{wishlistCount>0&&<span className="absolute right-0 top-0 text-xs">{wishlistCount}</span>}</Button>}
@@ -83,10 +85,9 @@ export function Header({logoText='Westinghouse Pet',wishlistCount=0,isAuthentica
           <Button type="button" variant="ghost" size="icon" className="h-9 w-9 shrink-0 lg:hidden" aria-label={tr(locale,'選單','Menu','เมนู')} aria-expanded={mobileOpen} aria-controls="wpet-mobile-nav" onClick={()=>toggle(!mobileOpen)}>{mobileOpen?<X size={21}/>:<Menu size={21}/>}</Button>
         </div>
       </div>
-      <div className="flex items-center justify-between gap-2 border-t border-border/50 py-1.5 text-xs"><span className="min-w-0 text-muted-foreground">{storefront.launch[locale]}</span><div className="shrink-0"><InstallAppButton/></div></div>
-      <nav aria-label={tr(locale,'主導覽','Main navigation','เมนูหลัก')} className="hidden items-center justify-between gap-3 border-t border-border/50 py-2 lg:flex">
+      <nav aria-label={tr(locale,'主導覽','Main navigation','เมนูหลัก')} className="hidden items-center justify-center gap-3 border-t border-border/50 py-2 lg:flex">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm font-medium">
-          <div className="relative"><button type="button" aria-expanded={desktopProducts} className="flex items-center gap-1 rounded-lg px-2 py-2 hover:bg-muted" onClick={()=>setDesktopProducts(v=>!v)}>{t('products')}<ChevronDown size={15}/></button>{desktopProducts&&<div className="absolute left-0 top-full grid w-[min(650px,90vw)] grid-cols-2 gap-3 rounded-2xl border bg-white p-4 shadow-xl">{productLinks(false)}</div>}</div>
+          <div className="relative"><button type="button" aria-expanded={desktopProducts} className="flex items-center gap-1 rounded-lg px-2 py-2 hover:bg-muted" onClick={()=>setDesktopProducts(v=>!v)}>{t('products')}<ChevronDown size={15}/></button>{desktopProducts&&<div className="absolute left-0 top-full grid w-[min(650px,90vw)] grid-cols-2 gap-3 rounded-none border bg-white p-4 shadow-xl">{productLinks(false)}</div>}</div>
           {topLinks.map(item=><Link key={item.href} to={item.href} onClick={close} className="rounded-md px-1 py-2 hover:text-primary" aria-current={location.pathname===item.href?'page':undefined}>{item.label}</Link>)}
         </div>
       </nav>

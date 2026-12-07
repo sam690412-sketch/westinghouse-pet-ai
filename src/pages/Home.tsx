@@ -1,3 +1,6 @@
+import { Link } from "react-router";
+import { useI18n } from "@/i18n";
+import { storefront, tr } from "@/i18n/storefront";
 import { lazy, Suspense } from "react";
 import { ProductComparison } from "@/components/organism/ProductComparison";
 
@@ -49,6 +52,7 @@ function SectionSkeleton() {
  * Phase 4.9 — Optimized: code-split, consistent spacing, mobile-first
  */
 export default function Home() {
+  const {locale,t}=useI18n();
   return (
     <main>
       {/* 1. Hero — LCP critical, eager loaded */}
@@ -56,6 +60,7 @@ export default function Home() {
 
       {/* 2. Trust — immediate credibility */}
       <TrustIndicatorsSection />
+      <section className="container-section py-12 sm:py-16"><p className="boutique-eyebrow text-center">{tr(locale,'探索商品系列','SHOP BY COLLECTION','เลือกซื้อตามคอลเลกชัน')}</p><div className="mt-5 grid gap-5 sm:grid-cols-2">{[{href:'/products/feeders',image:'/images/hero/hero-02.webp',title:t('feeders')},{href:'/products/water-dispensers',image:'/images/hero/hero-03.webp',title:t('fountains')}].map(item=><Link key={item.href} to={item.href} className="boutique-category"><img src={item.image} alt={storefront.previewOnly[locale]} loading="lazy"/><div><h2>{item.title}</h2><span>{t('explore')} →</span></div></Link>)}</div></section>
 
       {/* 3. Bestsellers — social proof + products */}
       <BestsellerSection />

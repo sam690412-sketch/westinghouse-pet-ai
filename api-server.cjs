@@ -390,6 +390,7 @@ const routes = {
   "/api/early-bird-reservations": async (_sp, body) => {
     if (process.env.IS_LIVE_STORE === "true") return {status:403,error:"Prelaunch reservation is closed"};
     const {name,email,contact,region,locale,items}=body||{};
+    if ((body?.market !== undefined && body.market !== 'TW') || locale === 'th') return {status:403,code:'MARKET_NOT_OPEN',error:'Thailand reservations are not open'};
     const clean=(v,max)=>typeof v==='string'?v.trim().slice(0,max):'';
     const n=clean(name,120), e=clean(email,200), c=clean(contact,200), r=clean(region,120);
     if(!n||!c||!r||!/^\S+@\S+\.\S+$/.test(e)) return {error:'Invalid contact information'};
@@ -1434,6 +1435,11 @@ const server = http.createServer(async (req, res) => {
   // Prelaunch server gate: never accept payment/order creation until explicitly enabled.
   if ((pathname === '/api/payments/mock' && process.env.NODE_ENV === 'production') || (process.env.IS_LIVE_STORE !== 'true' && ['/api/orders/create','/api/payments/create','/api/payments/mock'].includes(pathname))) {
     sendJSON(res, 403, {error:'Checkout is disabled during prelaunch'}); return;
+  }
+
+  // V4 R1: no regional settlement implementation is enabled. Do not accept legacy writes even if a live flag is accidentally set.
+  if (['/api/orders/create','/api/payments/create','/api/payments/mock'].includes(pathname)) {
+    sendJSON(res, 403, {code:'REGIONAL_CHECKOUT_NOT_READY',error:'Regional checkout is not enabled'}); return;
   }
 
   // 6. Secure RBAC router (must run before any legacy admin handler).

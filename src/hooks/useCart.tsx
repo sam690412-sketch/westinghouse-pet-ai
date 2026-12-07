@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useCallback, useEffect, useRef } from "react";
 import { env } from "@/lib/env";
 import { IS_LIVE_STORE } from "@/config/storeConfig";
+import { cartStorageKey,type Market } from "@/config/market";
 import { PRODUCTS } from "@/data/products";
 
 /* ================================================================
@@ -30,7 +31,6 @@ async function fetchListedReservationSlugs(): Promise<Set<string>> {
   return result;
 }
 
-const STORAGE_KEY = "wpet_cart";
 const STORAGE_VERSION = "1";
 
 /** Raw cart item stored in localStorage */
@@ -81,9 +81,9 @@ const CartContext = createContext<CartContextValue | null>(null);
 /*  STORAGE HELPERS                                                   */
 /* ---------------------------------------------------------------- */
 
-function loadStorage(): CartStorageItem[] {
+function loadStorage(market:Market): CartStorageItem[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(cartStorageKey(market));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (parsed.v !== STORAGE_VERSION) return [];
@@ -95,8 +95,8 @@ function loadStorage(): CartStorageItem[] {
   }
 }
 
-function saveStorage(items: CartStorageItem[]) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: STORAGE_VERSION, items }));
+function saveStorage(market:Market,items: CartStorageItem[]) {
+  try{localStorage.setItem(cartStorageKey(market), JSON.stringify({ v: STORAGE_VERSION, items }));}catch{/* storage unavailable */}
 }
 
 /* ---------------------------------------------------------------- */
@@ -120,7 +120,7 @@ async function apiPost<T>(path: string, body: unknown): Promise<T> {
 /*  PROVIDER                                                          */
 /* ---------------------------------------------------------------- */
 
-export function CartProvider({ children }: { children: React.ReactNode }) {
+export function CartProvider({ children,market='TW' }: { children: React.ReactNode;market?:Market }) {
   const [items, setItems] = useState<CartItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -129,7 +129,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   /** Load cart from storage + enrich on mount */
   useEffect(() => {
-    const stored = loadStorage();
+    const stored = loadStorage(market);
     if (stored.length > 0) {
       enrichItems(stored);
     } else {
@@ -145,7 +145,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       quantity: i.quantity,
       addedAt: new Date().toISOString(),
     }));
-    saveStorage(stored);
+    saveStorage(market,stored);
   }, [items]);
 
   /** Enrich raw storage items via API */
@@ -153,7 +153,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setIsLoading(true);
     setError(null);
     try {
-      if (!IS_LIVE_STORE) {
+      if (!IS_LIVE_STORE || market==='TH') {
         const listed = await fetchListedReservationSlugs();
         const restored = new Map<string, CartItem>();
         for (const raw of stored) {
@@ -186,23 +186,23 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       setError(null);
       setIsLoading(true);
       try {
-        if (!storageReady.current && loadStorage().length > 0) throw new Error('Cart restoration incomplete. Reload to retry.');
+        if (!storageReady.current && loadStorage(market).length > 0) throw new Error('Cart restoration incomplete. Reload to retry.');
         storageReady.current = true;
-        if (!IS_LIVE_STORE) {
+        if (!IS_LIVE_STORE || market==='TH') {
           if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 99) throw new Error('Invalid quantity');
           if (!(await fetchListedReservationSlugs()).has(normalizeSku(sku))) throw new Error('Product is not available for reservation');
         }
         // Check if already in cart
-        const existing = items.find((i) => i.sku === (IS_LIVE_STORE ? sku : normalizeSku(sku)));
+        const existing = items.find((i) => i.sku === (IS_LIVE_STORE && market==='TW' ? sku : normalizeSku(sku)));
         if (existing) {
           const newQty = existing.quantity + quantity;
-          if (!IS_LIVE_STORE) setItems(prev=>prev.map(i=>i.id===existing.id?{...i,quantity:Math.min(99,i.quantity+quantity)}:i));
+          if (!IS_LIVE_STORE || market==='TH') setItems(prev=>prev.map(i=>i.id===existing.id?{...i,quantity:Math.min(99,i.quantity+quantity)}:i));
           else await updateQuantity(existing.id, newQty);
           setLastAction(`updated ${sku} to ${newQty}`);
           return;
         }
 
-        if (!IS_LIVE_STORE) {
+        if (!IS_LIVE_STORE || market==='TH') {
           if (!Number.isInteger(quantity) || quantity < 1) throw new Error("Invalid quantity");
           const product=PRODUCTS.find(p=>p.slug===normalizeSku(sku));
           if (!product) throw new Error('Unknown product SKU');
@@ -233,7 +233,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
       setError(null);
       try {
-        if (!IS_LIVE_STORE) {
+        if (!IS_LIVE_STORE || market==='TH') {
           if (!Number.isSafeInteger(quantity) || quantity < 1) throw new Error('Invalid quantity');
           if (quantity > item.quantity && !(await fetchListedReservationSlugs()).has(normalizeSku(item.sku))) throw new Error('Product is not available for reservation');
           setItems(prev=>prev.map(i=>i.id===id?{...i,quantity:Math.min(99,quantity)}:i));return;
@@ -264,7 +264,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   /** Clear cart */
   const clearCart = useCallback(() => {
     setItems([]);
-    saveStorage([]);
+    saveStorage(market,[]);
     setLastAction("cleared");
   }, []);
 
