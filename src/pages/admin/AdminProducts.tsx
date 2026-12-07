@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { useOutletContext } from "react-router";
 import { Package, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useProductPricing } from "@/context/ProductPricingContext";
 import { adminApi } from "@/lib/adminApi";
-import type { AdminRole } from "@/config/adminPermissions";
 
 type Product = {
   sku: string;
@@ -53,14 +51,12 @@ function money(value: number) {
 }
 
 export default function AdminProducts() {
-  const { role } = useOutletContext<{ role: AdminRole }>();
   const { refresh } = useProductPricing();
   const [products, setProducts] = useState<Product[]>([]);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<Editing | null>(null);
   const [reason, setReason] = useState("");
-  const [direct, setDirect] = useState(false);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -83,7 +79,6 @@ export default function AdminProducts() {
 
   function start(kind: Editing["kind"], product: Product) {
     setReason("");
-    setDirect(false);
     setDialogError("");
     setNotice("");
     setEditing({ kind, product: { ...product } });
@@ -104,16 +99,16 @@ export default function AdminProducts() {
       } else if (kind === "inventory") {
         path = "/api/admin/inventory/adjust";
         method = "POST";
-        body = { sku: product.commerce_sku, newQuantity: product.stock_quantity, reason, direct };
+        body = { sku: product.commerce_sku, newQuantity: product.stock_quantity, reason };
       } else {
         path = `/api/admin/products/${encodeURIComponent(product.sku)}/price`;
         const { msrp_twd, retail_twd, promo_twd } = product;
-        body = { msrp_twd, retail_twd, promo_twd, reason, direct };
+        body = { msrp_twd, retail_twd, promo_twd, reason };
       }
       const response = await adminApi(path, { method, body: JSON.stringify(body) });
       if (response.status === "pending") setNotice("已送主管審核，可到待審批中心查詢。");
       else if (kind === "listing") setNotice(product.is_active ? "商品已下架" : "商品已上架");
-      else setNotice(kind === "inventory" ? "庫存已更新" : "價格已更新");
+      else throw Error("未收到送審確認，請至待審批中心核對。");
       setEditing(null);
       await Promise.all([load(), refresh()]);
     } catch (problem) {
@@ -232,11 +227,7 @@ export default function AdminProducts() {
                 <Input required min={0} max={2147483647} step={1} type="number" value={editing.product.stock_quantity ?? ""}
                   onChange={event => setEditing({ ...editing, product: { ...editing.product, stock_quantity: event.target.value === "" ? null : Number(event.target.value) } })} />
               </label>}
-              {editing.kind !== "listing" && role === "super_admin" && (
-                <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={direct} onChange={event => setDirect(event.target.checked)} />立即生效
-                </label>
-              )}
+              {editing.kind !== "listing" && <p className="rounded-md bg-muted p-3 text-sm text-muted-foreground">價格及庫存調整一律送審，須由另一位超級管理員核准後生效。</p>}
               <label className="block space-y-1 text-sm">
                 <span>操作原因</span>
                 <Input required minLength={3} maxLength={240} value={reason} onChange={event => setReason(event.target.value)} />
@@ -245,7 +236,7 @@ export default function AdminProducts() {
               <div className="flex justify-end gap-2">
                 <Button type="button" variant="outline" disabled={pending} onClick={() => setEditing(null)}>取消</Button>
                 <Button type="submit" disabled={pending || reason.trim().length < 3}>
-                  {pending ? "處理中…" : editing.kind === "listing" ? `確認${action}` : direct ? "儲存變更" : "送審"}
+                  {pending ? "處理中…" : editing.kind === "listing" ? `確認${action}` : "送審"}
                 </Button>
               </div>
             </form>

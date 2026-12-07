@@ -1,5 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
+const {isDeepStrictEqual}=require('node:util');
 const fs=require('node:fs');
 const path=require('node:path');
 const {Client}=require('pg');
@@ -32,16 +33,38 @@ async function before(c,type,id){if(type==='price_change'){const r=await c.query
  if(type==='stock_adjustment'){const r=await c.query('SELECT sku,stock_quantity FROM commerce_products WHERE sku=$1 FOR UPDATE',[id]);return r.rows[0]||null}
  if(type==='role_change'){const r=await c.query('SELECT id,role FROM admin_users WHERE id::text=$1 FOR UPDATE',[id]);return r.rows[0]||null}
  return null}
-function same(a,b){return JSON.stringify(a)===JSON.stringify(b)}
+// JSONB does not preserve object insertion order. Compare values structurally.
+function same(a,b){return isDeepStrictEqual(a,b)}
+function changeError(type,id,after){
+ if(!after||typeof after!=='object'||Array.isArray(after))return reply(400,{error:'Invalid proposed value'});
+ const integer=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647;
+ if(type==='price_change'){
+  const {msrp_twd:m,retail_twd:r,promo_twd:p}=after;
+  if(![m,r,p].every(n=>integer(n)&&n>0)||m<r||r<p)return reply(400,{error:'Invalid prices'});
+ }else if(type==='stock_adjustment'){
+  if(!integer(after.stock_quantity)||after.sku!==id)return reply(400,{error:'Invalid quantity or SKU'});
+ }else if(type==='role_change'){
+  if(!Object.hasOwn(permissions,after.role)||after.id!==id)return reply(400,{error:'Invalid role or target'});
+ }else if(type==='store_setting'){
+  if(after.key!==id||!['IS_LIVE_STORE','enabled_locales'].includes(id))return reply(400,{error:'Unknown setting'});
+  if(id==='IS_LIVE_STORE'){
+   if(typeof after.value!=='boolean')return reply(400,{error:'Invalid store setting'});
+   if(after.value===true)return reply(403,{error:'Live checkout requires separately verified release gate'});
+  }else if(!Array.isArray(after.value)||!after.value.length||new Set(after.value).size!==after.value.length||!after.value.every(x=>['zh-TW','en','th'].includes(x)))return reply(400,{error:'Invalid enabled locales'});
+ }else return reply(400,{error:'Unsupported change type'});
+ return null;
+}
 async function apply(c,type,id,after){switch(type){
  case 'price_change':{const {msrp_twd,retail_twd,promo_twd}=after;if(![msrp_twd,retail_twd,promo_twd].every(n=>Number.isSafeInteger(n)&&n>0)||msrp_twd<retail_twd||retail_twd<promo_twd)throw Error('Invalid prices');await c.query('UPDATE product_prices SET msrp_twd=$1,retail_twd=$2,promo_twd=$3,updated_at=now() WHERE sku=$4',[msrp_twd,retail_twd,promo_twd,id]);break}
  case 'store_setting':{if(!['IS_LIVE_STORE','enabled_locales'].includes(id))throw Error('Unknown setting');if(id==='IS_LIVE_STORE'&&typeof after.value!=='boolean')throw Error('Invalid store setting');if(id==='IS_LIVE_STORE'&&after.value===true)throw Error('Live checkout requires separately verified release gate');await c.query('UPDATE store_settings SET value=$1::jsonb,updated_at=now() WHERE key=$2',[JSON.stringify(after.value),id]);break}
  case 'stock_adjustment':{if(!Number.isSafeInteger(after.stock_quantity)||after.stock_quantity<0)throw Error('Invalid quantity');await c.query("UPDATE commerce_products SET stock_quantity=$1,stock_status=CASE WHEN $1=0 THEN 'out_of_stock' WHEN $1<=5 THEN 'low_stock' ELSE 'in_stock' END,updated_at=now() WHERE sku=$2",[after.stock_quantity,id]);break}
- case 'role_change':{if(!permissions[after.role])throw Error('Invalid role');await c.query('UPDATE admin_users SET role=$1,session_version=session_version+1 WHERE id::text=$2',[after.role,id]);break}
+ case 'role_change':{if(!Object.hasOwn(permissions,after.role))throw Error('Invalid role');await c.query('UPDATE admin_users SET role=$1,session_version=session_version+1 WHERE id::text=$2',[after.role,id]);break}
  default:throw Error('Operation requires a verified provider integration');}}
-async function requestChange(a,type,id,after,reason,direct=false){if(typeof reason!=='string'||reason.trim().length<3)return reply(400,{error:'Reason required'});
+async function requestChange(a,type,id,after,reason,direct=false){
+ if(direct)return reply(403,{error:'Direct change forbidden; independent approval required'});
+ if(typeof reason!=='string'||reason.trim().length<3||reason.trim().length>240)return reply(400,{error:'Reason must be 3–240 characters'});
+ const invalid=changeError(type,id,after);if(invalid)return invalid;
  return tx(async c=>{const old=await before(c,type,id);if(!old)return reply(404,{error:'Target not found'});
- if(direct&&a.role==='super_admin'){await apply(c,type,id,after);await c.query('INSERT INTO admin_audit_logs(action_type,target_type,target_id,before_value,after_value,requested_by,approved_by) VALUES($1,$2,$3,$4,$5,$6,$6)',[type,type,id,JSON.stringify(old),JSON.stringify(after),a.id]);return reply(200,{applied:true})}
  const r=await c.query('INSERT INTO admin_approval_requests(action_type,target_type,target_id,before_value,after_value,reason,requester_id,requester_role) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',[type,type,id,JSON.stringify(old),JSON.stringify(after),reason.trim(),a.id,a.role]);return reply(202,{id:r.rows[0].id,status:'pending'})})}
 const catalogSelect = `
   SELECT pp.sku, pp.name_zh_tw, pp.msrp_twd, pp.retail_twd, pp.promo_twd,
@@ -129,18 +152,28 @@ try{
    if (!requirePermission(a, "products.listing.write")) return reply(403, { error: "沒有商品上下架權限" });
    return await changeListing(a, listing[1], body);
  }
- const price=pathname.match(/^\/api\/admin\/products\/([^/]+)\/price$/);if(price&&req.method==='PATCH'){if(!requirePermission(a,'prices.write'))return reply(403,{error:'Forbidden'});return requestChange(a,'price_change',decodeURIComponent(price[1]),{msrp_twd:body.msrp_twd,retail_twd:body.retail_twd,promo_twd:body.promo_twd},body.reason,body.direct===true)}
- if(pathname==='/api/admin/store-config'&&req.method==='PATCH'){if(!requirePermission(a,'settings.request')&&a.role!=='super_admin')return reply(403,{error:'Forbidden'});return requestChange(a,'store_setting',body.key,{key:body.key,value:body.value},body.reason,body.direct===true)}
- if(pathname==='/api/admin/inventory/adjust'&&req.method==='POST'){if(!requirePermission(a,'inventory.write'))return reply(403,{error:'Forbidden'});return requestChange(a,'stock_adjustment',body.sku,{sku:body.sku,stock_quantity:body.newQuantity},body.reason,body.direct===true)}
- const role=pathname.match(/^\/api\/admin\/users\/([^/]+)\/role$/);if(role&&req.method==='PATCH'){if(a.role!=='super_admin')return reply(403,{error:'Forbidden'});return requestChange(a,'role_change',role[1],{id:role[1],role:body.role},body.reason,body.direct===true)}
+ const price=pathname.match(/^\/api\/admin\/products\/([^/]+)\/price$/);if(price&&req.method==='PATCH'){if(!requirePermission(a,'prices.write'))return reply(403,{error:'Forbidden'});return await requestChange(a,'price_change',decodeURIComponent(price[1]),{msrp_twd:body.msrp_twd,retail_twd:body.retail_twd,promo_twd:body.promo_twd},body.reason,body.direct===true)}
+ if(pathname==='/api/admin/store-config'&&req.method==='PATCH'){if(!requirePermission(a,'settings.request')&&a.role!=='super_admin')return reply(403,{error:'Forbidden'});return await requestChange(a,'store_setting',body.key,{key:body.key,value:body.value},body.reason,body.direct===true)}
+ if(pathname==='/api/admin/inventory/adjust'&&req.method==='POST'){if(!requirePermission(a,'inventory.write'))return reply(403,{error:'Forbidden'});return await requestChange(a,'stock_adjustment',body.sku,{sku:body.sku,stock_quantity:body.newQuantity},body.reason,body.direct===true)}
+ const role=pathname.match(/^\/api\/admin\/users\/([^/]+)\/role$/);if(role&&req.method==='PATCH'){if(a.role!=='super_admin')return reply(403,{error:'Forbidden'});return await requestChange(a,'role_change',role[1],{id:role[1],role:body.role},body.reason,body.direct===true)}
  if(/^\/api\/admin\/orders\/[^/]+\/refund$/.test(pathname)&&req.method==='POST')return reply(501,{error:'Refund provider integration unavailable; no money moved'});
  const decision=pathname.match(/^\/api\/admin\/approvals\/([^/]+)\/decision$/);if(decision&&req.method==='POST'){
  if(a.role!=='super_admin')return reply(403,{error:'Forbidden'});if(!['approve','reject'].includes(body.decision))return reply(400,{error:'Invalid decision'});
- return tx(async c=>{const r=await c.query('SELECT * FROM admin_approval_requests WHERE id=$1 FOR UPDATE',[decision[1]]);const item=r.rows[0];if(!item)return reply(404,{error:'Not found'});if(item.status!=='pending')return reply(409,{error:'Already decided'});if(item.requester_id===a.id)return reply(403,{error:'Self-approval forbidden'});
- const current=await before(c,item.action_type,item.target_id);if(!same(current,item.before_value))return reply(409,{error:'Stale request: underlying value changed'});
- if(body.decision==='approve')await apply(c,item.action_type,item.target_id,item.after_value);
- await c.query('UPDATE admin_approval_requests SET status=$1,reviewer_id=$2,review_note=$3,reviewed_at=now() WHERE id=$4',[body.decision==='approve'?'approved':'rejected',a.id,String(body.note||''),item.id]);
- await c.query('INSERT INTO admin_audit_logs(action_type,target_type,target_id,before_value,after_value,requested_by,approved_by,request_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[item.action_type,item.target_type,item.target_id,JSON.stringify(item.before_value),JSON.stringify(item.after_value),item.requester_id,a.id,item.id]);return reply(200,{status:body.decision})})}
+ if(typeof body.note!=='string'||body.note.trim().length<3||body.note.trim().length>240)return reply(400,{error:'Review note must be 3–240 characters'});
+ return await tx(async c=>{const r=await c.query('SELECT * FROM admin_approval_requests WHERE id=$1 FOR UPDATE',[decision[1]]);const item=r.rows[0];if(!item)return reply(404,{error:'Not found'});if(item.status!=='pending')return reply(409,{error:'Already decided'});if(item.requester_id===a.id)return reply(403,{error:'Self-approval forbidden'});
+ // Revalidate the reviewer's active role/session inside the decision transaction.
+ const reviewer=await c.query('SELECT id,role,is_active,session_version FROM admin_users WHERE id=$1 FOR UPDATE',[a.id]);
+ const live=reviewer.rows[0];if(!live||!live.is_active||live.role!=='super_admin'||live.session_version!==a.session_version)return reply(401,{error:'Reviewer session revoked'});
+ const current=await before(c,item.action_type,item.target_id);
+ if(body.decision==='approve'){
+  if(!current||!same(current,item.before_value))return reply(409,{error:'Stale request: underlying value changed'});
+  const invalid=changeError(item.action_type,item.target_id,item.after_value);if(invalid)return invalid;
+  await apply(c,item.action_type,item.target_id,item.after_value);
+ }
+ // Rejection may close a stale request; it never changes the underlying record.
+ const actual=body.decision==='approve'?await before(c,item.action_type,item.target_id):current;
+ await c.query('UPDATE admin_approval_requests SET status=$1,reviewer_id=$2,review_note=$3,reviewed_at=now() WHERE id=$4',[body.decision==='approve'?'approved':'rejected',a.id,body.note.trim(),item.id]);
+ await c.query('INSERT INTO admin_audit_logs(action_type,target_type,target_id,before_value,after_value,requested_by,approved_by,request_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[item.action_type,item.target_type,item.target_id,JSON.stringify(current),JSON.stringify(actual),item.requester_id,body.decision==='approve'?a.id:null,item.id]);return reply(200,{status:body.decision})})}
  return reply(404,{error:'Admin route not implemented'});
  }catch(e){console.error('RBAC:',e.message);return reply(500,{error:'Admin operation failed'})}}
 module.exports={setup,handle,requirePermission};
